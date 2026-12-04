@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
+import { getAllowedOrigins } from './config/cors.config';
 import { ValidationPipe } from '@nestjs/common';
 import cors from 'cors'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -27,7 +28,7 @@ async function bootstrap() {
   );
   // app.use(helmet());
   app.enableCors({
-    origin: ['http://localhost:3000', 'https://nemo-mocha.vercel.app'],
+    origin: getAllowedOrigins(),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     allowedHeaders: 'Content-Type,Authorization',
     credentials: true,

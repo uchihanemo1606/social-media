@@ -12,17 +12,11 @@ import { AuththenticationSoket } from '../user/guard/authSocket.guard';
 import { WebRTCService } from './webrtc.service';
 import { createClient } from 'redis';
 import { createAdapter } from '@socket.io/redis-adapter';
+import { getAllowedOrigins } from '../config/cors.config';
 
 @WebSocketGateway({
   cors: {
-    origin: (origin, callback) => {
-      const allowedOrigins = ["http://localhost:3000", "https://nemo-mocha.vercel.app"];
-      if (!origin || allowedOrigins.includes(origin)) {
-        callback(null, true);
-      } else {
-        callback(new Error("Not allowed by CORS"));
-      }
-    },
+    origin: getAllowedOrigins(),
     methods: ["GET", "POST"],
     allowedHeaders: ["Authorization"],
     credentials: true, 
