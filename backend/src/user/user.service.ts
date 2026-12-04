@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
@@ -25,9 +26,11 @@ import { UploadAvatarDto } from './dto/uploadAvartar.dto';
 import { UploadCoverImgDto } from './dto/uploadCoverImg.dto';
 import { Friend } from './schemas/friend.schema';
 import { Multer } from 'multer';
+import { ProducerService } from 'src/kafka/producer/kafka.Producer.service';
 
 @Injectable()
 export class UserService {
+  private readonly logger = new Logger(UserService.name);
   constructor(
     @InjectModel(User.name) private UserModel: Model<User>,
     @InjectModel(FriendRequest.name) private FriendRequestModel: Model<FriendRequest>,
@@ -36,6 +39,7 @@ export class UserService {
     private configService: ConfigService,
     private cloudinaryService: CloudinaryService,
     private otpService: OtpService,
+    private producerService: ProducerService,
 
   ) { }
 
@@ -112,33 +116,33 @@ export class UserService {
 
   async logout(refreshToken: string): Promise<void> {
     if (!refreshToken) {
-      console.log('No refresh token provided, skipping database update');
+      this.logger.log('No refresh token provided, skipping database update');
       return;
     }
 
-    console.log('Attempting to remove refreshToken:', refreshToken);
+    this.logger.log('Attempting to remove refreshToken:', refreshToken);
 
     const user = await this.UserModel.findOne({ refreshToken });
     if (!user) {
-      console.log('No user found with this refreshToken:', refreshToken);
+      this.logger.log('No user found with this refreshToken:', refreshToken);
       return;
     }
 
-    console.log('User found:', user._id);
+    this.logger.log('User found:', user._id);
 
     const result = await this.UserModel.updateOne(
       { refreshToken },
       { $unset: { refreshToken: 1 } }
     );
 
-    console.log('Update result:', result);
+    this.logger.log('Update result:', result);
     if (result.modifiedCount === 0) {
-      console.log('No user was updated. refreshToken may not match.');
+      this.logger.log('No user was updated. refreshToken may not match.');
     }
   }
 
 
-  async login(loginDto: LoginDto) {
+  async login(loginDto: LoginDto): Promise<{ accessToken: string, refreshToken: string ,UserId: string }> {
     const { numberPhone, email, password } = loginDto;
 
     if (!numberPhone && !email) {
@@ -165,7 +169,12 @@ export class UserService {
     if (!isPasswordValid) {
       throw new HttpException('Invalid password', HttpStatus.UNAUTHORIZED);
     }
-    return this.generateToken(user._id);
+    const { accessToken, refreshToken } = await this.generateToken(user._id);
+    return {
+      accessToken,
+      refreshToken,
+      UserId: user._id.toString(),
+    }
   }
 
 
@@ -231,6 +240,8 @@ export class UserService {
 
   async FriendsRequest(senderID: Types.ObjectId, receiverId: Types.ObjectId): Promise<any> {
     // Kiểm tra xem hai người đã là bạn bè hay chưa
+    const sender = await this.UserModel.findById(senderID);
+
     const swageSenderID = new Types.ObjectId(senderID);
     const swageReceiverId = new Types.ObjectId(receiverId);
     const areAlreadyFriends = await this.FriendModel.findOne({
@@ -249,7 +260,7 @@ export class UserService {
       this.FriendRequestModel.findOne({ sender: swageSenderID, receiver: swageReceiverId }),
       this.FriendRequestModel.findOne({ sender: swageReceiverId, receiver: swageSenderID }),
     ]);
-
+    
     if (existingSentRequest) {
       throw new ConflictException('You has sent request with user.');
     }
@@ -262,6 +273,7 @@ export class UserService {
           this.FriendRequestModel.findOneAndUpdate({ _id: existingReceivedRequest._id }, { status: 'accepted' }),
           this.FriendRequestModel.create({ sender: swageSenderID, receiver: swageReceiverId, status: 'accepted' }),
         ]);
+
         return { message: 'Your request has been accepted' };
       } else {
         throw new ConflictException('This person has sent you a friend request. Please accept or decline their request first');
@@ -275,6 +287,18 @@ export class UserService {
       status: 'waiting'
     });
 
+    await this.producerService.sendMessage('notification', { 
+    type: 'friend_request',
+    ownerId: senderID, // Người gửi yêu cầu
+    targetUserId: receiverId, // Người nhận yêu cầu
+    data: {
+      userId: senderID,
+      message: `${sender.firstName} ${sender.lastName} đã gửi yêu cầu kết bạn cho bạn ${new Date().toISOString().split('T')[0]}.`,
+      avatar: newRequest.sender.avatar,
+      timestamp: new Date(),
+    },
+  });
+
     return newRequest.save();
   }
 
@@ -287,7 +311,8 @@ export class UserService {
     if (!friendRequest) {
       throw new NotFoundException('No friend request found');
     }
-
+    const userAccept = await this.UserModel.findById(currentUserId);
+    const receiverId = friendRequest.receiver;
     const { sender, receiver } = friendRequest;
 
     if (currentUserId.toString() !== receiver.toString()) {
@@ -315,8 +340,18 @@ export class UserService {
       receiver,
       status: 'friend',
     });
+    await this.producerService.sendMessage('notification', { 
+    type: 'friend_request',
+    ownerId: currentUserId, 
+    targetUserId: receiverId, 
+    data: {
+      userId: currentUserId,
+      message: `${userAccept.firstName} ${userAccept.lastName} đã gửi yêu cầu kết bạn cho bạn ${new Date().toISOString().split('T')[0]}.`,
+      avatar: userAccept.avatar,
+      timestamp: new Date(),
+    },
+  });
 
-    // Trả về mối quan hệ bạn bè và ID người gửi yêu cầu
     return { friend, senderId: sender.toString() };
   }
 
@@ -422,6 +457,75 @@ export class UserService {
     });
   }
 
+  async getMyFriendNew(userId: Types.ObjectId): Promise<{ friend: { _id: string, firstName: string, lastName: string, avatar?: string } }[]> {
+    // Lấy danh sách bạn bè
+    const friendList = await this.FriendModel.find({
+      $or: [
+        { sender: userId, status: 'friend' },
+        { receiver: userId, status: 'friend' }
+      ]
+    })
+      .populate('sender', 'firstName lastName avatar')
+      .populate('receiver', 'firstName lastName avatar')
+      .exec();
+  
+    // Chuyển đổi dữ liệu để chỉ trả về trường friend
+    const friends = friendList.map(friend => {
+      let friendData;
+      if (friend.sender && friend.sender._id.toString() === userId.toString()) {
+        // Nếu userId là sender, lấy thông tin receiver
+        friendData = friend.receiver;
+      } else {
+        // Nếu userId là receiver, lấy thông tin sender
+        friendData = friend.sender;
+      }
+  
+      return {
+        friend: {
+          _id: friendData._id.toString(),
+          firstName: friendData.firstName,
+          lastName: friendData.lastName,
+          avatar: friendData.avatar || undefined,
+        }
+      };
+    });
+  
+    return friends;
+  }
+
+  async getMyFriendIds(userId: Types.ObjectId): Promise<string[]> {
+    const friendList = await this.FriendModel.find({
+      $or: [
+        { sender: userId, status: 'friend' },
+        { receiver: userId, status: 'friend' }
+      ]
+    })
+      .populate('sender', '_id')
+      .populate('receiver', '_id')
+      .exec();
+  
+    const friendIds = friendList
+      .map(friend => {
+        let friendId: string | null = null;
+        if (friend.sender && friend.sender._id && friend.sender._id.toString() === userId.toString()) {
+          friendId = friend.receiver && friend.receiver._id ? friend.receiver._id.toString() : null;
+        } else if (friend.receiver && friend.receiver._id && friend.receiver._id.toString() === userId.toString()) {
+          friendId = friend.sender && friend.sender._id ? friend.sender._id.toString() : null;
+        }
+        return friendId;
+      })
+      .filter((friendId): friendId is string => friendId !== null)
+      .filter(id => id !== userId.toString());
+  
+    this.logger.log(`Friend IDs for ${userId}: ${JSON.stringify(friendIds)}`);
+    if (friendIds.length === 0) {
+      this.logger.log(`No valid friends found for ${userId}`);
+    }
+    return friendIds;
+  }
+
+
+
   async getListFriendAnother(userId: Types.ObjectId): Promise<Friend[]> {
     const friendList = await this.FriendModel.find({
       $or: [
@@ -445,10 +549,6 @@ export class UserService {
       return (friend.sender && friend.sender._id !== userId) || (friend.receiver && friend.receiver._id !== userId);
     });
   }
-
-
-
-
 
   async updateUser(userId: string, updateData: any): Promise<any> {
     // Tìm người dùng theo ID
@@ -519,6 +619,20 @@ export class UserService {
     return this.UserModel.find().select('-password -refreshToken -createdAt -updatedAt -otp -otpExpirationTime -bookmarks').exec();
   }
 
+  async checkFriendStatus(userId : Types.ObjectId, anotherUser: Types.ObjectId): Promise<{status : string}>{
+    const status = await this.FriendModel.findOne({
+      $or: [
+        { sender: userId, receiver: anotherUser },
+        { sender: anotherUser, receiver: userId },
+      ],
+    });
+    if(!status){
+      return {status: 'no friend'}
+    }
+    return {status: 'friend'}
+  }
+
+
   async findAllUsers(userId: string): Promise<any[]> {
     try {
       // Fetch user data, excluding sensitive fields
@@ -571,15 +685,15 @@ export class UserService {
   }
 
 
-  async resetPassword(email: string, otp: string, resetPasswordDto: ResetPasswordDto): Promise<string> {
+  async resetPassword(resetPasswordDto: ResetPasswordDto): Promise<string> {
     // Xác thực OTP
-    const isOtpValid = await this.otpService.verifyOtp(email, otp);
+    const isOtpValid = await this.otpService.verifyOtp(resetPasswordDto.email, resetPasswordDto.otp);
     if (!isOtpValid) {
       throw new BadRequestException('Invalid or expired OTP');
     }
 
     // Cập nhật mật khẩu (băm mật khẩu mới)
-    const user = await this.UserModel.findOne({ email });
+    const user = await this.UserModel.findOne({ email: resetPasswordDto.email });
     if (!user) {
       throw new BadRequestException('User not found');
     }
@@ -588,7 +702,7 @@ export class UserService {
     user.password = hashedPassword;
     await user.save();
     // Xóa OTP sau khi xác thực thành công để tránh sử dụng lại
-    await this.UserModel.updateOne({ email }, { otp: null, otpExpirationTime: null });
+    await this.UserModel.updateOne({ email: resetPasswordDto.email }, { otp: null, otpExpirationTime: null });
 
     return 'Password reset successfully';
   }
@@ -746,7 +860,9 @@ export class UserService {
       throw new HttpException('User not found', HttpStatus.NOT_FOUND);
     }
     user.isActive = !user.isActive
-    return await user.save();
+    const acctiveuser = await user.save();
+    this.logger.log(`User ${userId} is now ${user.isActive ? 'active' : 'inactive'}`);
+    return acctiveuser;
   }
 
 }
