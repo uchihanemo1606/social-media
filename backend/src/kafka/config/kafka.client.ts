@@ -36,6 +36,9 @@ export function createKafkaClient(): Kafka {
     throw new Error('Kafka SASL credentials require TLS; set KAFKA_SSL=true.');
   }
 
+  const caCertificate = process.env.KAFKA_CA_CERT?.replace(/\\n/g, '\n').trim();
+  const ssl = caCertificate ? { ca: [caCertificate] } : true;
+
   const commonOptions = {
     clientId: process.env.KAFKA_CLIENT_ID || 'doan4-backend',
     brokers,
@@ -49,7 +52,7 @@ export function createKafkaClient(): Kafka {
   };
 
   if (!hasSaslConfig) {
-    return new Kafka({ ...commonOptions, ssl: sslSetting === 'true' });
+    return new Kafka({ ...commonOptions, ssl: sslSetting === 'true' ? ssl : false });
   }
 
   if (!username || !password) {
@@ -67,19 +70,19 @@ export function createKafkaClient(): Kafka {
     case 'plain':
       return new Kafka({
         ...commonOptions,
-        ssl: true,
+        ssl,
         sasl: { mechanism: 'plain', username, password },
       });
     case 'scram-sha-256':
       return new Kafka({
         ...commonOptions,
-        ssl: true,
+        ssl,
         sasl: { mechanism: 'scram-sha-256', username, password },
       });
     case 'scram-sha-512':
       return new Kafka({
         ...commonOptions,
-        ssl: true,
+        ssl,
         sasl: { mechanism: 'scram-sha-512', username, password },
       });
   }
