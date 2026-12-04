@@ -1,14 +1,19 @@
 import React from 'react'
 import { PencilSquareIcon, BookmarkIcon, EllipsisHorizontalIcon, TrashIcon } from '@heroicons/react/24/outline'
 import { Link } from 'react-router-dom'
+import { toast } from 'react-toastify'
+import NotificationCss from '../../../module/cssNotification/NotificationCss'
 import { deletePost } from '../../../service/PostService'
-export default function DropdownPostPersonal({ postId }) {
+export default function DropdownPostPersonal({ postId, onPostDeleted }) {
 
   const handleDeletePost = async () => {
     try {
       await deletePost(postId)
-      alert('Đã xóa bài viết')
-      window.location.reload()
+      toast.success('Xóa bài viết thành công', NotificationCss.Success);
+      // Call the callback instead of reloading the page
+      if (onPostDeleted) {
+        onPostDeleted(postId);
+      }
     } catch (error) {
       console.error('Error deleting post:', error)
     }
@@ -16,7 +21,7 @@ export default function DropdownPostPersonal({ postId }) {
 
 
   return (
-    <div className="dropdown">
+    <div className="dropdown dropdown-end">
       <div tabIndex={0} role="button" className="p-2 hover:bg-gray-300 rounded-full">
         <EllipsisHorizontalIcon className="size-5" />
       </div>

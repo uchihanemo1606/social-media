@@ -1,12 +1,12 @@
 import axios from 'axios';
 import authToken from '../components/authToken';
-import Apiuri from './apiuri';
-const url = Apiuri.Apiuri()
+import API from './API';
+
 
 
 const getAllUser = async (id) => {
     try {
-        const response = await axios.get(`${url}/user/getAllUser`,
+        const response = await axios.get(`${process.env.REACT_APP_API_URL}/user/getAllUser`,
 
             {
                 headers: { Authorization: `Bearer ${authToken.getToken()}` },
@@ -20,11 +20,11 @@ const getAllUser = async (id) => {
 
 //http://localhost:3001/user/getDetailUser/${id}
 const getProfileUser = async (id) => {
-    if (id == '') {
+    if (id === '') {
         return { success: false };
     }
     try {
-        const response = await axios.get(`${url}/user/getDetailUser/${id}`,
+        const response = await axios.get(`${process.env.REACT_APP_API_URL}/user/getDetailUser/${id}`,
             {
                 headers: { Authorization: `Bearer ${authToken.getToken()}` },
             }
@@ -37,11 +37,11 @@ const getProfileUser = async (id) => {
 
 const checkLogin = async () => {
     try {
-        const response = await axios.get(`${url}/user/current`, {
+        const response = await API.get(`${process.env.REACT_APP_API_URL}/user/current`, {
             headers: { Authorization: `Bearer ${authToken.getToken()}` },
         });
 
-        if (response && response.data) {
+        if (response ) {
             return { success: true, data: response.data };
         } else {
             return { success: false };
@@ -52,10 +52,12 @@ const checkLogin = async () => {
     }
 };
 
-
-
 export default {
     getAllUser,
+    getProfileUser
+}
+
+export {
     checkLogin,
     getProfileUser
 }

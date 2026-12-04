@@ -1,22 +1,23 @@
 import React, { useState } from 'react';
 import axios from 'axios';
+import API from '../../service/API';
 import { Link, useNavigate } from 'react-router-dom';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import authToken from '../../components/authToken';
 import NotificationCss from '../../module/cssNotification/NotificationCss';
-import Apiuri from '../../service/apiuri';
-import bg from '../background_auth.jpg'
-const uri = Apiuri.Apiuri()
+
+import bg from '../login.jpg';
 
 export default function Login() {
     const [formData, setFormData] = useState({
-        numberPhone: '0372830048',
-        password: 'Adsads1234@#',
+        // numberPhone: '0372830048',
+        // password: 'Adsads1234@#',
     });
 
     const [errors, setErrors] = useState({});
     const navigate = useNavigate();
+
 
     const validateForm = () => {
         const validationErrors = {};
@@ -47,19 +48,20 @@ export default function Login() {
                     : { numberPhone: formData.identifier, password: formData.password };
 
                 // Send login request
-                const response = await axios.post(`${uri}/user/login`, requestData);
+                const response = await API.post(`/user/login`, requestData,);
+
 
                 if (response.status === 201) {
                     authToken.setToken(response.data.accessToken); // Save the token
                     toast.success('Đăng nhập thành công! Chào mừng bạn trở lại.', NotificationCss.Success);
-                    setTimeout(() => navigate('/'), 2000); // Redirect after 2 seconds
+                    setTimeout(() => navigate('/fixconnectsocket'), 1000); // Redirect after 2 seconds
                 } else {
                     toast.error('Đăng nhập thất bại, vui lòng thử lại.', NotificationCss.Fail);
                 }
             } catch (error) {
                 console.error('Lỗi:', error.response?.data || error.message);
                 toast.error(
-                    error.response?.data?.message || 'Đã xảy ra lỗi. Vui lòng thử lại.',
+                    'Đăng nhập thất bại, vui lòng thử lại',
                     NotificationCss.Fail
                 );
             }
@@ -132,12 +134,12 @@ export default function Login() {
                     Đăng nhập
                 </button>
                 <div className="flex items-center justify-between mt-3 mb-4 text-nowrap ">
-                    <label htmlFor="password" className="block text-gray-600 text-sm font-medium mr-1">
-                        <Link className="text-sm text-gray-400 hover:underline">
+                    <label htmlFor="donotaccount" className="block text-gray-600 text-sm font-medium mr-1">
+                        <span className="text-sm text-gray-400">
                             Chưa có tài khoản?
-                        </Link>
+                        </span>
                     </label>
-                    <label htmlFor="password" className="block text-gray-600 text-sm font-medium">
+                    <label htmlFor="register" className="block text-gray-600 text-sm font-medium">
                         <Link to="/register" className="text-sm text-blue-500 hover:underline">
                             Đăng ký ngay
                         </Link>
@@ -153,15 +155,15 @@ export default function Login() {
                         </div>
                     </div>
                     <div className="flex justify-center mt-4">
-                        <button
-                            type="button"
+                        <Link
+                            to={`${process.env.REACT_APP_API_URL}/user/google`}
                             className="flex items-center gap-2 py-2 px-4 border border-yellow-400 text-yellow-500 font-semibold rounded-lg hover:bg-yellow-100"
                         >
                             <svg xmlns="http://www.w3.org/2000/svg" height="24" width="24" viewBox="0 0 488 512">
                                 <path d="M488 261.8C488 403.3 391.1 504 248 504 110.8 504 0 393.2 0 256S110.8 8 248 8c66.8 0 123 24.5 166.3 64.9l-67.5 64.9C258.5 52.6 94.3 116.6 94.3 256c0 86.5 69.1 156.6 153.7 156.6 98.2 0 135-70.4 140.8-106.9H248v-85.3h236.1c2.3 12.7 3.9 24.9 3.9 41.4z" />
                             </svg>
                             GOOGLE
-                        </button>
+                        </Link>
                     </div>
                 </div>
             </form>

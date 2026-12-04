@@ -3,10 +3,10 @@ import PictureAndVideo from "./component/pictureAndVideo";
 
 const ToolInbox = () => {
     return (
-        <div className="flex flex-col h-full">
+        <div className="flex flex-col h-full border-2">
             <div
 
-                className={`bg-white border-b flex border-l-2 justify-center items-center h-[56px]`}
+                className={` flex justify-center items-center h-[56px] shadow-xl bg-white`}
             >
                 <strong className="w-full text-center text-nowrap">Thông tin hội thoại</strong>
             </div>
@@ -16,7 +16,7 @@ const ToolInbox = () => {
                 {/* <Files />
                 <Files /> */}
             </div>
-            
+
             {/* <div className="p-4 border-t-2 bg-white shadow-sm">
                 <strong>Footer content or actions here</strong>
             </div> */}
