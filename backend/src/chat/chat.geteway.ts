@@ -1,3 +1,4 @@
+import { getAllowedOrigins } from '../config/cors.config';
 import {
   WebSocketGateway,
   SubscribeMessage,
@@ -15,7 +16,12 @@ import { CurrentUser } from 'src/user/decorator/currentUser.decorator';
 import { Types } from 'mongoose';
 import { SendMessageDto } from './dto/sendMessage.dto';
 
-@WebSocketGateway(3002, { cors: true })
+@WebSocketGateway(3002, {
+  cors: {
+    origin: getAllowedOrigins(),
+    credentials: true,
+  },
+})
 export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer() server: Server;
 
