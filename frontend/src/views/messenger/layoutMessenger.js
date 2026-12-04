@@ -4,6 +4,7 @@ import LeftMessenger from "./components/LeftMessenger";
 import RightMessenger from "./components/rightMessenger";
 import { createContext } from "react";
 import { useLocation } from "react-router-dom";
+
 export const MessengerContext = createContext();
 const LayoutMessenger = () => {
     const [RightShow, setRightShow] = useState(true);
@@ -26,34 +27,34 @@ const LayoutMessenger = () => {
             } else if (pathSegment === 'group') {
                 setContent('group');
             } else {
-                console.warn('Không nhận diện được path segment:', pathSegment);
+                //  console.log('Không nhận diện được path segment:', pathSegment);
             }
         }
         updateContentBasedOnURL()
 
     }, [location]);
+
     return (
         <MessengerContext.Provider value={{ RightShow, handleHiddenRight, content, setContent, setInboxData, inboxData }}>
-            <div className="h-screen flex flex-row bg-gray-100 text-black" style={{ marginTop: '-68px', paddingTop: '68px' }}>
-                <div className=' h-full '>
-                    {/* {chanecontainer ? 'w-1/4 h-full' : 'w-full h-full'} */}
+            <div className="h-screen max-h-[640px] w-full flex flex-col md:flex-row text-black bg-white border-2 rounded-lg mx-auto overflow-hidden">
+                {/* Sidebar Messenger */}
+                <div className="h-full w-full md:w-auto">
                     <LeftMessenger />
-                    {/* bt_chanetransfer={() => setTransfer(!transfer)}  */}
                 </div>
-                <div className="w-full min-w-[408.362px]">
 
+                {/* Main Content */}
+                <div className="w-full min-w-[300px] h-full">
                     <Outlet />
                 </div>
-                {
-                    RightShow ?
-                        <div className=' h-full'>
-                            <RightMessenger />
-                        </div>
-                        : <></>
-                }
 
+                {/* Right Messenger (Hiển thị nếu RightShow = true) */}
+                {RightShow && (
+                    <div className="h-full w-full md:w-auto">
+                        <RightMessenger />
+                    </div>
+                )}
             </div>
-        </MessengerContext.Provider >
+        </MessengerContext.Provider>
     )
 };
 export default LayoutMessenger;

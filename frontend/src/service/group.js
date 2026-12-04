@@ -1,30 +1,36 @@
 import axios from 'axios';
 import authToken from '../components/authToken';
-import Apiuri from './apiuri';
-const url = Apiuri.Apiuri()
+
 
 const createGroup = async (groupName, members) => {
-    if (groupName.length > 20) {
+    if (groupName.length > 50) {
         return { success: false, data: 'Tên dài quá nhập lại đi' };
     } else {
         try {
-            const response = await axios.post(`${url}/chat/creategroup`, {
-                name: groupName,
-                participants: members
-            },
+            // Convert members array to an object as expected by the API
+            const participants = members;
+
+            const response = await axios.post(
+                `${process.env.REACT_APP_API_URL}/chat/creategroup`,
+                {
+                    name: groupName,
+                    participants, // Pass the object instead of an array
+                },
                 {
                     headers: { Authorization: `Bearer ${authToken.getToken()}` },
                 }
             );
+
             return { success: true, data: response.data };
         } catch (response) {
             return { success: false, data: response.response.data.message };
         }
     }
 };
+
 const addMemberGroup = async (idgr, listmember) => {
     try {
-        const response = await axios.put(`${url}/chat/addMembersTogroup/${idgr}`, {
+        const response = await axios.put(`${process.env.REACT_APP_API_URL}/chat/addMembersTogroup/${idgr}`, {
             participants: listmember
         },
             {
@@ -36,13 +42,39 @@ const addMemberGroup = async (idgr, listmember) => {
         return { success: false, data: response.response.data.message };
     }
 };
+const removeMemberGroup = async (idgr, listmember) => {
+    try {
+        const response = await axios.put(`${process.env.REACT_APP_API_URL}/chat/removeMemBerInGroup/${idgr}`, {
+            participants: listmember
+        },
+            {
+                headers: { Authorization: `Bearer ${authToken.getToken()}` },
+            }
+        );
+        return { success: true, data: response.data };
+    } catch (response) {
+        return { success: false, data: response.response.data };
+    }
+};
+const removeGroup = async (idgr) => {
+    try {
+        const response = await axios.delete(`${process.env.REACT_APP_API_URL}/chat/deleteGroup/${idgr}`, 
+            {
+                headers: { Authorization: `Bearer ${authToken.getToken()}` },
+            }
+        );
+        return { success: true, data: response.data };
+    } catch (response) {
+        return { success: false, data: response.response.data };
+    }
+};
 const getMyListChat = async () => {
     // if(!iduser){
     //     return { success: false};
     // }
 
     try {
-        const response = await axios.get(`${url}/chat/getMylistChat`,
+        const response = await axios.get(`${process.env.REACT_APP_API_URL}/chat/getMylistChat`,
             {
                 headers: { Authorization: `Bearer ${authToken.getToken()}` },
             }
@@ -58,7 +90,7 @@ const getMemberIngroup = async (idgr) => {
     }
 
     try {
-        const response = await axios.get(`${url}/chat/MembersGroup/${idgr}`,
+        const response = await axios.get(`${process.env.REACT_APP_API_URL}/chat/MembersGroup/${idgr}`,
             {
                 headers: { Authorization: `Bearer ${authToken.getToken()}` },
             }
@@ -74,7 +106,7 @@ const getMessengerGroup = async (idgr) => {
     }
 
     try {
-        const response = await axios.get(`${url}/chat/getmessagegroup/${idgr}`,
+        const response = await axios.get(`${process.env.REACT_APP_API_URL}/chat/getmessagegroup/${idgr}`,
             {
                 headers: { Authorization: `Bearer ${authToken.getToken()}` },
             }
@@ -94,7 +126,7 @@ const sendMessGroup = async (idgroup, message, file) => {
         }
 
         const response = await axios.post(
-            `${url}/chat/sendmessagetoGroup/${idgroup}`,
+            `${process.env.REACT_APP_API_URL}/chat/sendmessagetoGroup/${idgroup}`,
             formData,
             {
                 headers: {
@@ -118,4 +150,6 @@ export default {
     getMessengerGroup,
     sendMessGroup,
     addMemberGroup,
+    removeMemberGroup,
+    removeGroup,
 }

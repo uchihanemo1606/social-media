@@ -2,23 +2,27 @@ import React, { useState, useEffect, useRef, useCallback, useContext } from 'rea
 import { toast } from 'react-toastify';
 import clsx from 'clsx';
 import { format } from 'date-fns';
+import { io } from 'socket.io-client';
 
-import { PaperAirplaneIcon } from '@heroicons/react/16/solid';
+import { PaperAirplaneIcon, ArrowDownIcon } from '@heroicons/react/16/solid';
 import { useLocation } from 'react-router-dom';
 import { Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Button, Box, IconButton } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
-import { ChevronRightIcon, ChevronLeftIcon, ArrowUturnLeftIcon, PhotoIcon } from "@heroicons/react/24/solid";
+import { ChevronRightIcon, ChevronLeftIcon, ArrowUturnLeftIcon, PhotoIcon, PhoneIcon, VideoCameraIcon } from "@heroicons/react/24/solid";
 
 import imgUser from '../../../../img/user.png';
 import user from '../../../../service/user';
 import messenger from '../../../../service/messenger';
 import { useUser } from '../../../../service/UserContext';
-import useWebSocket from '../../../../service/webSocket/usewebsocket';
+import authToken from '../../../../components/authToken';
 import Loading from '../../../../components/Loading';
 import { MessengerContext } from '../../layoutMessenger';
 import NotificationCss from '../../../../module/cssNotification/NotificationCss';
-import FilePreview from '../../../../components/FilePreview';
-
+import FileViewChane from '../../../../components/fileViewChane';
+import { FaceSmileIcon } from '@heroicons/react/24/outline';
+import DropdownEmoji from '../../../../components/DropdownEmoji';
+import { useCall } from '../../../../components/CallContext';
+import EmojiPicker from 'emoji-picker-react'; // Add EmojiPicker import
 const MessengerInbox = () => {
     const { userContext } = useUser();
     const { RightShow, handleHiddenRight, setContent, setInboxData } = useContext(MessengerContext);
@@ -27,6 +31,7 @@ const MessengerInbox = () => {
     const [iduser, setIdUser] = useState(null);
     const [userdata, setUserdata] = useState({});
     const [loading, setLoading] = useState(true);
+    const [loadingHeaer, setLoadingHeader] = useState(true);
     const [sending, setSending] = useState(false); // Added sending state
     const [message, setMessage] = useState('');
     const [messengerdata, setMessengerdata] = useState([]);
@@ -35,10 +40,26 @@ const MessengerInbox = () => {
     //file
     const [file, setFile] = useState(null);
     const [preview, setPreview] = useState(null);
+    const [previewFull, setPreviewFull] = useState(null);
+
     const [hoveredMessageId, setHoveredMessageId] = useState(null);
     const [openDialog, setOpenDialog] = useState(false); // For controlling the confirmation dialog
     const [messageToRevoke, setMessageToRevoke] = useState(null); // Store message to be revoked
     const { setShowZom } = useUser();
+    const [socket, setSocket] = useState(null); // Trạng thái kết nối socket
+    // Call
+    const { startCall } = useCall();
+    const [showEmojiPicker, setShowEmojiPicker] = useState(false); // State to toggle emoji picker
+    const emojiPickerRef = useRef(null); // Reference for emoji picker
+
+
+    useEffect(() => {
+        const queryParams = new URLSearchParams(location.search);
+        const userId = queryParams.get('iduser');
+        setIdUser(userId);
+        setMessengerdata([])
+    }, [location.search]);
+
     const openModal = (file) => {
         setShowZom({ file: file, show: true });
     };
@@ -52,18 +73,22 @@ const MessengerInbox = () => {
             const res = await messenger.revokedMesage(messageToRevoke); // API call to revoke the message
             if (res.success) {
                 setMessengerdata((prevMessages) =>
-                    prevMessages.filter((message) => message._id !== messageToRevoke)
+                    prevMessages.map((message) =>
+                        message._id === messageToRevoke
+                            ? { ...message, content: 'The message has been revoked' }
+                            : message
+                    )
                 );
                 toast.success(res?.message || 'Bạn vừa thu hồi tin nhắn thành công', NotificationCss.Success);
             } else {
-                console.error("Failed to revoke message:", res);
+                console.log("Failed to revoke message:", res);
                 toast.error(res?.message || 'Lỗi khi thu hồi tin nhắn', NotificationCss.Fail);
             }
         } catch (error) {
-            console.error("Error revoking message:", error);
+            console.log("Error revoking message:", error);
         } finally {
             setOpenDialog(false); // Close the dialog
-            setMessageToRevoke(null); // Clear the message ID
+            // Clear the message ID
         }
     };
     const cancelRevokeMessage = () => {
@@ -77,17 +102,32 @@ const MessengerInbox = () => {
         }
 
     };
-
-
     useEffect(() => {
-        scrollToBottom();
+        const timeout = setTimeout(() => {
+            scrollToBottom(); // Tự động cuộn mỗi khi dữ liệu tin nhắn thay đổi
+        }, 1000); // Delay of 1 second (1000ms)
+
+        return () => clearTimeout(timeout); // Cleanup the timeout on unmount or before the next invocation
     }, [messengerdata]);
 
+
     useEffect(() => {
-        const queryParams = new URLSearchParams(location.search);
-        const userId = queryParams.get('iduser');
-        setIdUser(userId);
-    }, [location.search]);
+        if (iduser === '' || !iduser) return;
+        const fetchMessengerData = async () => {
+            try {
+                const res = await messenger.getListMessengerByUser(iduser);
+                if (res.success) {
+                    // console.log('next')
+                    // console.log(res.data)
+                    setMessengerdata(res.data);
+                }
+            } catch (error) {
+                console.log('Error fetching messenger data:', error);
+            }
+        };
+        fetchMessengerData();
+
+    }, [iduser]);
 
     useEffect(() => {
         if (!iduser || iduser === '') {
@@ -104,46 +144,37 @@ const MessengerInbox = () => {
                     setError('User does not exist.');
                 }
             } catch (error) {
-                console.error('Error fetching user data:', error);
+                console.log('Error fetching user data:', error);
                 setError('An error occurred while fetching user data.');
             } finally {
                 setLoading(false);
             }
         };
+
         fetchUserData();
-        setContent('inbox')
+        setContent('inbox');
+        setLoadingHeader(false)
     }, [iduser]);
     //file
     const handleFileChange = (event) => {
         const selectedFile = event.target.files[0];
         if (selectedFile) {
             setFile(selectedFile);
+            setPreviewFull(selectedFile); // Tạo URL preview cho ảnh
             setPreview(URL.createObjectURL(selectedFile)); // Tạo URL preview cho ảnh
         }
     };
     const handleRemoveFile = () => {
         setFile(null);
         setPreview(null);
+        setPreviewFull(null)
     };
-    useEffect(() => {
-        if (iduser === '' || !iduser) return;
-        const fetchMessengerData = async () => {
-            try {
-                const res = await messenger.getListMessengerByUser(iduser);
-                if (res.success) {
-                    // console.log('next')
-                    // console.log(res.data)
-                    setMessengerdata(res.data);
-                }
-            } catch (error) {
-                console.error('Error fetching messenger data:', error);
-            }
-        };
-        fetchMessengerData();
-    }, [iduser]);
+
 
     const onMessageReceived = useCallback(
         (newMessage) => {
+            console.log('sau nay')
+            console.log(newMessage)
             if (!newMessage.receiver) {
                 newMessage.receiver = userContext._id;
             }
@@ -151,13 +182,51 @@ const MessengerInbox = () => {
                 newMessage.createdAt = new Date().toISOString();
             }
 
-            if (newMessage.receiver === userContext._id && newMessage.sender !== userContext._id) {
-                setMessengerdata((prevMessages) => [...prevMessages, newMessage]);
-            }
+            // Check if this message already exists in the state
+            // Only add the message if it's not already in the message list
+            setMessengerdata((prevMessages) => {
+                // Check if message with same ID already exists
+                const messageExists = prevMessages.some(msg => msg._id === newMessage._id);
+
+                // If message doesn't exist and it's either from someone else to current user
+                // or from current user to someone else, add it
+                if (!messageExists &&
+                    ((newMessage.receiver === userContext._id && newMessage.sender !== userContext._id) ||
+                        (newMessage.sender === userContext._id && newMessage.receiver !== userContext._id))) {
+                    return [...prevMessages, newMessage];
+                }
+                return prevMessages;
+            });
         },
         [userContext._id]
     );
-    useWebSocket(onMessageReceived);
+    // useWebSocket(onMessageReceived);
+    useEffect(() => {
+        if (iduser) {
+            const URL = process.env.REACT_APP_API_SOCKET_URL
+            const socketConnection = io(URL, {
+                extraHeaders: {
+                    Authorization: `Bearer ${authToken.getToken()}`,
+                },
+            });
+            // socketConnection.on("connect", () => {
+            // console.log("Connected to WebSocket with ID:", socketConnection.id);
+            // socket.emit("joinGroup", idGroup);
+            // console.log("Connected to WebSocket Group with ID:", idGroup);
+            // });
+
+            socketConnection.on("newmessage", (data) => {
+                onMessageReceived(data);
+            });
+            // setSocket(socketConnection);
+            return () => {
+                socketConnection.off("newmessage");
+                socketConnection.disconnect();
+            };
+        }
+    }, [iduser]);
+
+
     useEffect(() => {
         // Kiểm tra và xử lý điều kiện bên trong hook
         if (!messengerdata || Object.keys(messengerdata).length === 0) {
@@ -188,17 +257,29 @@ const MessengerInbox = () => {
 
     const handleSendMessenger = useCallback(async () => {
 
-        if (!message.trim() && !file || sending) return; // Prevent sending if already in progress
+        if ((!message.trim() && !file) || sending) return; // Prevent sending if already in progress
         // console.log('aaa')
         setSending(true); // Set sending state
         try {
             const res = await messenger.sendMess(iduser, message.trim(), file);
-
             if (res.success) {
                 setMessage('');
                 setFile(null);
                 setPreview(null);
                 setTextareaHeight(40);
+
+                // Add the sent message to the message list immediately
+                // This ensures we don't rely solely on the WebSocket for displaying sent messages
+                if (res.data && res.data._id) {
+                    setMessengerdata((prevMessages) => {
+                        // Check for duplicates before adding
+                        const messageExists = prevMessages.some(msg => msg._id === res.data._id);
+                        if (!messageExists) {
+                            return [...prevMessages, res.data];
+                        }
+                        return prevMessages;
+                    });
+                }
             } else {
                 alert(res.data.message);
             }
@@ -208,14 +289,6 @@ const MessengerInbox = () => {
             setSending(false); // Reset sending state
         }
     }, [iduser, message, sending, file]);
-    const handleRevokedMessenger = async (id) => {
-        try {
-            const res = await messenger.revokedMesage(id);
-
-        } catch (error) {
-            console.error('Error sending message:', error);
-        }
-    }
     // revokedMesage
     const handleKeyDown = useCallback(
         (e) => {
@@ -226,6 +299,29 @@ const MessengerInbox = () => {
         },
         [handleSendMessenger]
     );
+
+
+    // Emoji
+    const handleEmojiClick = (emojiObject) => {
+        const emoji = emojiObject.emoji;
+        setMessage((prevMessage) => prevMessage + emoji);
+        setShowEmojiPicker(false); // Close emoji picker after selection
+    };
+
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (emojiPickerRef.current && !emojiPickerRef.current.contains(event.target) &&
+                event.target.id !== "emoji-button") {
+                setShowEmojiPicker(false); // Close emoji picker when clicking outside
+            }
+        };
+
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => {
+            document.removeEventListener("mousedown", handleClickOutside);
+        };
+    }, []);
+
 
     if (loading) {
         return <Loading />;
@@ -246,29 +342,42 @@ const MessengerInbox = () => {
         acc[date].push(message);
         return acc;
     }, {});
-    // console.log(groupedMessages)
+
+
     return (
         <div className="flex flex-col h-full ">
             <div className="p-2 flex border-b h-14 bg-white shadow-sm">
                 <div className='w-full flex flex-row items-center'>
-                    <button onClick={() => window.location.href = `/user/${userdata?._id}`}>
-                        <img
-                            className="w-10 h-10 rounded-full mr-2"
-                            src={userdata?.avatar || imgUser}
-                            alt="User Avatar"
-                        />
-                    </button>
-                    <h3 className="font-semibold text-nowrap max-w-sm overflow-hidden text-ellipsis">
-                        {`${userdata.lastName || ''} ${userdata.firstName || ''}`.trim()}
-                    </h3>
+                    {
+                        loadingHeaer ? <Loading /> :
+                            <>
+                                <button onClick={() => window.location.href = `/user/${userdata?._id}`}>
+                                    <img
+                                        className="w-10 h-10 rounded-full mr-2"
+                                        src={userdata?.avatar || imgUser}
+                                        alt="User Avatar"
+                                    />
+                                </button>
+                                <h3 className="font-semibold text-nowrap max-w-sm overflow-hidden text-ellipsis">
+                                    {`${userdata.lastName || ''} ${userdata.firstName || ''}`.trim()}
+                                </h3>
+                            </>
+                    }
+
 
                 </div>
-                <div className=" flex justify-end">
+                <div className=" flex justify-end  items-center gap-1">
+                    {/* <button onClick={() => startCall(iduser, "calling")}>
+                        <PhoneIcon className="h-8 w-8 text-gray-700 p-1 hover:bg-gray-300 hover:scale-110 hover:duration-1000 rounded-full aspect-square" />
+                    </button> */}
+                    <button onClick={() => startCall(iduser, "calling")}>
+                        <VideoCameraIcon className="h-8 w-8 text-gray-700 p-1 hover:bg-gray-300 hover:scale-110 hover:duration-1000 rounded-full aspect-square" />
+                    </button>
                     <button onClick={handleHiddenRight} >
                         {
-                            RightShow ? <ChevronRightIcon className="h-8 w-8 text-gray-700" />
+                            RightShow ? <ChevronRightIcon className="h-8 w-8 text-gray-700 p-1 hover:bg-gray-300 hover:scale-110 hover:duration-1000 rounded-full aspect-square" />
                                 :
-                                <ChevronLeftIcon className="h-8 w-8 text-gray-700" />
+                                <ChevronLeftIcon className="h-8 w-8 text-gray-700  p-1 hover:bg-gray-300 hover:scale-110 hover:duration-1000 rounded-full aspect-square" />
                         }
                     </button>
                 </div>
@@ -278,25 +387,26 @@ const MessengerInbox = () => {
                     <div key={date} className="">
                         <div className="mb-4 pb-2 px-3 ">
                             <div className="text-center text-gray-500 text-sm my-2">
-                                {format(new Date(date), 'MMMM dd, yyyy')}
+                                {format(new Date(date), ' dd')} <span>tháng</span> {format(new Date(date), 'MM')} <span>năm</span> {format(new Date(date), 'yyyy')}
                             </div>
                             {
                                 groupedMessages[date].map((mess, index) => (
                                     <React.Fragment key={`${mess._id}-${index}`}>
                                         <div
-                                            className={`flex ${mess?.author?._id === mess?.receiver
-                                                ? 'justify-end'
-                                                : mess.receiver === userContext._id
-                                                    ? ''
-                                                    : 'justify-end'}
-                                                     ${mess?.author?._id === mess?.receiver
-                                                    ? 'pl-16 '
-                                                    : mess.receiver === userContext._id
-                                                        ? 'pr-16 '
-                                                        : 'pl-16 '}`}
+                                            className={`flex 
+
+                                                ${mess?.author?._id ? (
+                                                    mess?.author?._id === userContext._id ?
+                                                        'justify-end pl-16' : 'pr-16'
+                                                ) : (
+                                                    mess?.sender === userContext._id ?
+                                                        'justify-end pl-16' : 'pr-16'
+                                                )
+                                                }
+                                              `}
 
                                             onMouseEnter={() => {
-                                                if ((mess?.author?._id !== mess?.receiver && mess.receiver !== userContext._id) || (mess?.author?._id == mess.receiver)) {
+                                                if ((mess?.author?._id === userContext._id) || (mess?.sender === userContext._id)) {
                                                     setHoveredMessageId(mess._id);
                                                 }
                                             }} // Set the hovered message
@@ -304,7 +414,7 @@ const MessengerInbox = () => {
                                         >
 
                                             <div className='flex flex-row '>
-                                                {hoveredMessageId === mess._id && (
+                                                {(hoveredMessageId === mess._id && mess.content !== 'The message has been revoked') && (
                                                     <div className='h-full flex p-2 items-center'>
                                                         <button onClick={() => handleRevokedClick(mess._id)}>
                                                             <ArrowUturnLeftIcon className="h-6 w-7 text-gray-500 bg-gray-100 rounded-sm " />
@@ -314,11 +424,22 @@ const MessengerInbox = () => {
                                                 <div
                                                     className={clsx(
                                                         ' rounded-lg shadow-md shadow-slate-300 pb-2 border min-w-28 min-h-11 my-2 ',
-                                                        mess?.author?._id === mess?.receiver
-                                                            ? 'bg-blue-100 '
-                                                            : mess.receiver === userContext._id
-                                                                ? 'bg-white '
-                                                                : 'bg-blue-100 '
+
+                                                        // mess?.sender == userContext._id && mess?.receiver != userContext._id && !mess?.author ?
+                                                        //     'bg-blue-100 1' :
+                                                        //     mess?.sender != userContext._id && mess?.receiver == userContext._id && !mess?.author ?
+                                                        //         'bg-white 2' :
+                                                        //         mess?.author?._id == mess?.sender && mess?.sender == userContext._id ?
+                                                        //             'bg-blue-100 3' :
+                                                        //             mess?.author?._id == mess?.sender && mess?.sender != userContext._id &&
+                                                        //             'bg-white 4'
+                                                        mess?.author?._id ? (
+                                                            mess?.author?._id === userContext._id ?
+                                                                'bg-blue-100' : 'bg-white'
+                                                        ) : (
+                                                            mess?.sender === userContext._id ?
+                                                                'bg-blue-100' : 'bg-white'
+                                                        )
                                                     )}
                                                 >
                                                     {/* <div>Recall</div> */}
@@ -332,7 +453,7 @@ const MessengerInbox = () => {
                                                                         className="max-w-full max-h-72 object-cover rounded-t-lg"
                                                                     >
                                                                         <source src={url} type="video/mp4" />
-                                                                        Your browser does not support the video tag.
+                                                                        Trình duyệt của bạn không hỗ trợ video.
                                                                     </video>
                                                                 ) : (
                                                                     <img
@@ -349,9 +470,9 @@ const MessengerInbox = () => {
                                                         );
                                                     })}
 
-                                                    <p className="text-black p-2 break-words max-w-prose">{mess.content}</p>
+                                                    <p className="text-black p-2 break-words max-w-prose">{mess.content === 'The message has been revoked' ? ('Tin nhắn đã được thu hồi') : (`${mess.content}`)}</p>
                                                     <p className="text-xs text-gray-400 text-left pl-2">
-                                                        {format(new Date(mess.createdAt), 'hh:mm a')}
+                                                        {format(new Date(mess.createdAt), 'hh:mm')}
                                                     </p>
                                                 </div>
 
@@ -369,6 +490,19 @@ const MessengerInbox = () => {
                 ))}
                 <div ref={messagesEndRef}></div>
             </div>
+            {
+                messagesEndRef.current ? <div className=' w-full flex justify-end'
+                >
+                    <button
+                        onClick={scrollToBottom}
+                        className="relative pr-28">
+                        <ArrowDownIcon
+                            style={{ marginBottom: '20px' }}
+                            className="w-12 h-12 rounded-full opacity-20 text-gray-300 hover:bg-gray-200 hover:text-gray-400 hover:opacity-100 absolute bottom-0 left-1/2 transform -translate-x-1/2" />
+
+                    </button>
+                </div> : ''
+            }
             <div className="w-full flex p-2 border-t-2 border-gray-200 bottom-0 flex-col">
 
                 <div className='w-full'>
@@ -376,18 +510,18 @@ const MessengerInbox = () => {
                         preview &&
                         <Box sx={{ position: 'relative', display: 'inline-block' }}>
                             <div
-                                alt="Preview"
-                                style={{
-                                    maxWidth: '200px',
-                                    maxHeight: '60px',
-                                    borderRadius: '8px',
-                                    border: '1px solid #ddd',
-                                }}
                                 onClick={() => {
                                     openModal(preview)
                                 }}
+                                style={{
+                                    maxWidth: '200px',
+                                    maxHeight: '1100px',
+                                    borderRadius: '8px',
+                                    border: '1px solid #ddd',
+
+                                }}
                             >
-                                <FilePreview preview={preview} />
+                                <FileViewChane file={previewFull} />
                             </div>
                             {/* <img
                                 src={preview}
@@ -442,11 +576,36 @@ const MessengerInbox = () => {
                                 className="rounded-lg border p-2 w-full resize-none text-sm  shadow-inner shadow-gray-400 focus:outline-none"
                                 rows={1}
                                 style={{ height: `${textareaHeight}px`, maxHeight: '5rem', minHeight: '40px' }}
-                                placeholder="Nhập @, tin nhắn"
+                                placeholder="Nhập nội dung tin nhắn"
                                 value={message}
                                 onChange={handleInputChange}
                                 onKeyDown={handleKeyDown}
                             />
+                            <div className="relative">
+                                <button
+                                    type="button"
+                                    id="emoji-button"
+                                    onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                                    className="p-2 rounded-full hover:bg-gray-200 transition-colors"
+                                    aria-label="Insert emoji"
+                                >
+                                    <FaceSmileIcon className="h-6 w-6 fill-yellow-500 text-white" />
+                                </button>
+                                {showEmojiPicker && (
+                                    <div
+                                        ref={emojiPickerRef}
+                                        className="absolute bottom-12 left-0 z-10"
+                                        style={{ boxShadow: '0 0 10px rgba(0,0,0,0.2)' }}
+                                    >
+                                        <EmojiPicker
+                                            onEmojiClick={handleEmojiClick}
+                                            width={280}
+                                            height={350}
+                                            previewConfig={{ showPreview: false }}
+                                        />
+                                    </div>
+                                )}
+                            </div>
                             <button onClick={handleSendMessenger} className="ml-2" disabled={sending}>
                                 <PaperAirplaneIcon className="h-8 w-8 fill-sky-500" />
                             </button>
