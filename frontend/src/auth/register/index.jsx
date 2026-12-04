@@ -53,9 +53,9 @@ export default function Register() {
             validationErrors.birthday = 'Bạn phải trên 16 tuổi';
         }
 
-        const phoneRegex = /^[0-9]{11}$/;
+        const phoneRegex = /^0[0-9]{9}$/;
         if (!phoneRegex.test(formData.numberPhone)) {
-            validationErrors.numberPhone = 'Số điện thoại không hợp lệ';
+            validationErrors.numberPhone = 'Số điện thoại phải gồm 10 chữ số và bắt đầu bằng 0';
         }
 
         const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -177,7 +177,7 @@ export default function Register() {
                         placeholder="Số điện thoại"
                         value={formData.numberPhone}
                         onChange={handleChange}
-                        maxLength={11}
+                        maxLength={10}
                         required
                     />
                     {errors.numberPhone && <p className="text-red-500 text-sm">{errors.numberPhone}</p>}
