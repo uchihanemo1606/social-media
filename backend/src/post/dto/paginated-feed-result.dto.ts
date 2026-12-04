@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 // Sử dụng FeedCursorDto cho Swagger vì nó là class
-import { FeedCursorDto } from './feedCursor.dto';
+import { FeedCursorDto } from './FeedCursor.Dto';
 import { ProjectedPostDto } from './projected-post.dto';
 
 export class PaginatedFeedResultDto {
