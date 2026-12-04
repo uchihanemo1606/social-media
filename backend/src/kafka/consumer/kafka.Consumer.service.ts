@@ -1,74 +1,78 @@
-import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
-import { Kafka, Consumer, logLevel, EachMessagePayload } from 'kafkajs';
-import { EventService } from '../../event/event.service';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Consumer } from 'kafkajs';
 import { NotificationService } from '../notification/notification.service';
 import { KAFKA_GROUPS, KAFKA_TOPICS } from '../config/kafka.config';
+import { createKafkaClient } from '../config/kafka.client';
 
 interface ConsumerConfig {
-  topic : string;
-  groupId : string;
+  topic: string;
+  groupId: string;
 }
 
 @Injectable()
 export class ConsumerService implements OnModuleInit, OnModuleDestroy {
-  private kafka: Kafka;
-  private consumers: Map<string, Consumer> = new Map();
+  private readonly kafka = createKafkaClient();
+  private readonly consumers = new Map<string, Consumer>();
+  private readonly retryTimers = new Map<string, NodeJS.Timeout>();
   private readonly logger = new Logger(ConsumerService.name);
-  constructor(
-    private readonly eventService: EventService,
-    private readonly notificationService: NotificationService,
-  ) {
-    if (!process.env.KAFKA_BROKER) {
-      throw new Error('❌ Kafka environment variables are missing!');
-    }
+  private isShuttingDown = false;
 
-    this.kafka = new Kafka({
-      clientId: process.env.KAFKA_CLIENT_ID || 'my-app',
-      brokers: [process.env.KAFKA_BROKER],
-      logLevel: logLevel.INFO,
-      retry: {
-        initialRetryTime: 300,
-        retries: 10,
-      },
-    });
-  }
+  constructor(private readonly notificationService: NotificationService) {}
 
-  private async createConsumer({ topic, groupId }: ConsumerConfig) {
-    const consumer = this.kafka.consumer({
-      groupId,
-      maxInFlightRequests: 100, // Giới hạn request đồng thời
-    });
+  private async createConsumer(config: ConsumerConfig) {
+    if (this.isShuttingDown || this.consumers.has(config.topic)) return;
 
+    const consumer = this.kafka.consumer({ groupId: config.groupId });
     try {
-      this.logger.log(`😴 Connecting consumer for ${topic} (group: ${groupId})...`);
+      this.logger.log(`Connecting consumer for "${config.topic}" (${config.groupId}).`);
       await consumer.connect();
-      await consumer.subscribe({ topic, fromBeginning: false });
-      this.logger.log(`😎 Consumer connected for ${topic}`);
+      await consumer.subscribe({ topic: config.topic, fromBeginning: false });
 
       await consumer.run({
-        autoCommit: true, // Sử dụng autoCommit để đơn giản hóa
+        autoCommit: true,
         eachMessage: async ({ topic, message }) => {
           try {
             await this.notificationService.handleKafkaEvent(topic, message);
           } catch (error) {
-            this.logger.error(`😵 Error processing message from ${topic}`, error.stack);
+            const details = error instanceof Error ? error.stack : String(error);
+            this.logger.error(`Failed to process Kafka message from "${topic}".`, details);
             await consumer.pause([{ topic }]);
-            setTimeout(() => consumer.resume([{ topic }]), 5000);
+            const resumeTimer = setTimeout(() => {
+              void consumer.resume([{ topic }]);
+            }, 5_000);
+            resumeTimer.unref?.();
           }
         },
       });
 
-      this.consumers.set(topic, consumer);
+      this.consumers.set(config.topic, consumer);
+      this.logger.log(`Kafka consumer connected for "${config.topic}".`);
     } catch (error) {
-      this.logger.error(`😵 Failed to connect consumer for ${topic}`, error.stack);
-      setTimeout(() => this.createConsumer({ topic, groupId }), 5000);
+      const details = error instanceof Error ? error.stack : String(error);
+      this.logger.error(`Kafka consumer failed for "${config.topic}"; retrying in 10 seconds.`, details);
+      try {
+        await consumer.disconnect();
+      } catch {
+        // The client may not have completed its connection.
+      }
+      this.scheduleRetry(config);
     }
+  }
+
+  private scheduleRetry(config: ConsumerConfig) {
+    if (this.isShuttingDown || this.retryTimers.has(config.topic)) return;
+
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(config.topic);
+      void this.createConsumer(config);
+    }, 10_000);
+    timer.unref?.();
+    this.retryTimers.set(config.topic, timer);
   }
 
   async onModuleInit() {
     const consumerConfigs: ConsumerConfig[] = [
       { topic: KAFKA_TOPICS.NOTIFICATION, groupId: KAFKA_GROUPS.NOTIFICATION },
-      { topic: KAFKA_TOPICS.GROUP, groupId: KAFKA_GROUPS.GROUP },
       { topic: KAFKA_TOPICS.MYPOST, groupId: KAFKA_GROUPS.MYPOST },
       { topic: KAFKA_TOPICS.REPORT, groupId: KAFKA_GROUPS.REPORT },
     ];
@@ -77,89 +81,13 @@ export class ConsumerService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
-    this.logger.log('🔌 Disconnecting all consumers...');
+    this.isShuttingDown = true;
+    for (const timer of this.retryTimers.values()) clearTimeout(timer);
+    this.retryTimers.clear();
+
     await Promise.all(
       Array.from(this.consumers.values()).map((consumer) => consumer.disconnect()),
     );
+    this.consumers.clear();
   }
-
-  }
-
-// import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-// import { Kafka, Consumer, logLevel, EachMessagePayload } from 'kafkajs';
-// import { EventService } from '../../event/event.service';
-// import { NotificationService } from '../notification/notification.service';
-
-// @Injectable()
-// export class ConsumerService implements OnModuleInit, OnModuleDestroy {
-//   private kafka: Kafka;
-//   private consumer: Consumer;
-
-//   constructor(
-//     private readonly eventService: EventService,
-//     private readonly notificationService: NotificationService,
-//   ) {
-//     if (!process.env.REDPANDA_BROKER || !process.env.REDPANDA_USERNAME || !process.env.REDPANDA_PASSWORD) {
-//       throw new Error('❌ Kafka environment variables are missing!');
-//     }
-
-//     this.kafka = new Kafka({
-//       clientId: process.env.REDPANDA_CLIENT_ID,
-//       brokers: [process.env.REDPANDA_BROKER],
-//       ssl: true,
-//       sasl: {
-//         mechanism: 'scram-sha-256',
-//         username: process.env.REDPANDA_USERNAME,
-//         password: process.env.REDPANDA_PASSWORD,
-//       },
-//       connectionTimeout: 10000,
-//       retry: {
-//         initialRetryTime: 1000,
-//         retries: 10,
-//       },
-//       logLevel: logLevel.INFO,
-//     });
-
-//     this.consumer = this.kafka.consumer({
-//       groupId: 'GRnotification',
-//       sessionTimeout: 30000,
-//       heartbeatInterval: 3000,
-//     });
-//   }
-
-//   async onModuleInit() {
-//     try {
-//       console.log('🔄 Connecting Kafka Consumer...');
-//       await this.consumer.connect();
-//       console.log('✅ Kafka Consumer connected!');
-
-//       await this.consumer.subscribe({ topic: 'notification', fromBeginning: false });
-//       await this.consumer.subscribe({ topic: 'group', fromBeginning: false });
-//       await this.consumer.subscribe({ topic: 'mypost', fromBeginning: false });
-
-//       await this.consumer.run({
-//         autoCommit: false,
-//         eachMessage: async ({ topic, partition, message }: EachMessagePayload) => {
-//           try {
-//             await this.notificationService.handleKafkaEvent(topic, message);
-//             await this.consumer.commitOffsets([
-//               { topic, partition, offset: (parseInt(message.offset) + 1).toString() },
-//             ]);
-//           } catch (error) {
-//             console.error(`❌ Error processing message from ${topic}:`, error);
-//             throw error; // Để lỗi được catch bên ngoài, không commit offset
-//           }
-//         },
-//       });
-//     } catch (error) {
-//       console.error('❌ Kafka Consumer error:', error);
-//       await this.consumer.disconnect();
-//       setTimeout(() => this.onModuleInit(), 5000);
-//     }
-//   }
-
-//   async onModuleDestroy() {
-//     console.log('🔌 Disconnecting Kafka Consumer...');
-//     await this.consumer.disconnect();
-//   }
-// }
+}

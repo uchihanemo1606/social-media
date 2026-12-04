@@ -1,144 +1,93 @@
-import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
-import { Kafka, Producer, logLevel } from 'kafkajs';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Producer } from 'kafkajs';
 import { randomUUID } from 'crypto';
 import { Types } from 'mongoose';
+import { createKafkaClient } from '../config/kafka.client';
 
 @Injectable()
 export class ProducerService implements OnModuleInit, OnModuleDestroy {
-  private kafka: Kafka;
-  private producer: Producer;
+  private readonly producer: Producer;
   private readonly logger = new Logger(ProducerService.name);
+  private connectionRetryTimer?: NodeJS.Timeout;
+  private connectionInProgress?: Promise<void>;
+  private isConnected = false;
+  private isShuttingDown = false;
+
   constructor() {
-    if (!process.env.KAFKA_BROKER) {
-      throw new Error('😵 Kafka environment variables are missing!');
-    }
-
-    this.kafka = new Kafka({
-      brokers: [process.env.KAFKA_BROKER], 
-      clientId: process.env.KAFKA_CLIENT_ID || 'my-app',
-      logLevel: logLevel.INFO,
-      retry: {
-        initialRetryTime: 300,
-        retries: 10,
-      },
-    });
-
-    this.producer = this.kafka.producer();
+    this.producer = createKafkaClient().producer();
   }
 
   async onModuleInit() {
+    await this.connect();
+  }
+
+  private async connect(): Promise<void> {
+    if (this.isShuttingDown || this.isConnected) return;
+    if (this.connectionInProgress) return this.connectionInProgress;
+
+    this.connectionInProgress = (async () => {
+      try {
+        await this.producer.connect();
+        this.isConnected = true;
+        this.logger.log('Kafka producer connected.');
+      } catch (error) {
+        const details = error instanceof Error ? error.stack : String(error);
+        this.logger.error('Kafka producer connection failed; retrying in 10 seconds.', details);
+        this.scheduleConnectionRetry();
+      }
+    })();
+
     try {
-      this.logger.log('😴 Connecting Kafka Producer...');
-      await this.producer.connect();
-      this.logger.log('😎 Kafka Producer connected!');
-    } catch (error) {
-      this.logger.error('😵 Kafka Producer connection failed:', error);
-      setTimeout(() => this.onModuleInit(), 5000);
+      await this.connectionInProgress;
+    } finally {
+      this.connectionInProgress = undefined;
     }
   }
 
+  private scheduleConnectionRetry() {
+    if (this.isShuttingDown || this.connectionRetryTimer) return;
+
+    this.connectionRetryTimer = setTimeout(() => {
+      this.connectionRetryTimer = undefined;
+      void this.connect();
+    }, 10_000);
+    this.connectionRetryTimer.unref?.();
+  }
+
   async onModuleDestroy() {
-    await this.producer.disconnect();
+    this.isShuttingDown = true;
+    if (this.connectionRetryTimer) clearTimeout(this.connectionRetryTimer);
+    this.connectionRetryTimer = undefined;
+
+    await this.connectionInProgress;
+    if (this.isConnected) {
+      await this.producer.disconnect();
+      this.isConnected = false;
+    }
   }
 
   async sendMessage(topic: string, message: any) {
     try {
-      if (message.userId instanceof Types.ObjectId) {
+      if (message?.userId instanceof Types.ObjectId) {
         message.userId = message.userId.toString();
       }
-      if (message.ownerId instanceof Types.ObjectId) {
+      if (message?.ownerId instanceof Types.ObjectId) {
         message.ownerId = message.ownerId.toString();
       }
 
-      const result = await this.producer.send({
+      await this.producer.send({
         topic,
         messages: [
           {
-            key: message.userId || randomUUID(),
+            key: message?.userId || randomUUID(),
             value: JSON.stringify(message),
           },
         ],
       });
-      this.logger.log(`📨 Message sent to "${topic}": ${JSON.stringify(message)}`);
-
-      this.logger.log(`📨 Message sent to "${topic}":`, message);
+      this.logger.debug(`Kafka message published to "${topic}".`);
     } catch (error) {
-      this.logger.error(`Failed to send message to ${topic}: ${error.message}`, error.stack);
+      const details = error instanceof Error ? error.stack : String(error);
+      this.logger.error(`Failed to publish Kafka message to "${topic}".`, details);
     }
   }
 }
-
-// import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
-// import { Kafka, Producer, logLevel } from 'kafkajs';
-// import { randomUUID } from 'crypto';
-// import { Types } from 'mongoose';
-// @Injectable()
-// export class ProducerService implements OnModuleInit, OnModuleDestroy {
-//   private kafka: Kafka;
-//   private producer: Producer;
-
-//   constructor() {
-//     if (!process.env.REDPANDA_BROKER || !process.env.REDPANDA_USERNAME || !process.env.REDPANDA_PASSWORD) {
-//       throw new Error('❌ Kafka environment variables are missing!');
-//     }
-
-//     this.kafka = new Kafka({ 
-//       brokers: [process.env.REDPANDA_BROKER],
-//       clientId: process.env.REDPANDA_CLIENT_ID,
-//       ssl: true,
-//       sasl: {
-//         mechanism: "scram-sha-256",
-//         username: process.env.REDPANDA_USERNAME,
-//         password: process.env.REDPANDA_PASSWORD,
-//       },
-//       connectionTimeout: 10000, 
-//       logLevel: logLevel.INFO,
-//     });
-
-//     this.producer = this.kafka.producer();
-//   }
-
-//   async onModuleInit() {
-//     try {
-//         console.log('🔄 Connecting Kafka Producer...');
-//         await this.producer.connect();
-//         console.log('✅ Kafka Producer connected!');
-//     } catch (error) {
-//         console.error('❌ Kafka Producer connection failed:', error);
-//         setTimeout(() => this.onModuleInit(), 5000); // Retry sau 5 giây
-//     }
-// }
-
-
-//   async onModuleDestroy() {
-//     await this.producer.disconnect();
-//   }
-//   //người gửi 
-//   // gửi tới đâu 
-//   // nội dung là gì
-//   async sendMessage(topic: string, message: any) {
-//     try {
-
-//       if (message.userId instanceof Types.ObjectId) {
-//         message.userId = message.userId.toString();
-//       }
-//       if (message.ownerId instanceof Types.ObjectId) {
-//         message.ownerId = message.ownerId.toString();
-//       }
-  
-//       await this.producer.send({
-//         topic,
-//         messages: [
-//           {
-//             key: message.userId || randomUUID(), 
-//             value: JSON.stringify(message),
-//           },
-//         ],
-//       });
-//       console.log(`📨 Message sent to "${topic}":`, message);
-//     } catch (error) {
-//       console.error('❌ Kafka sendMessage error:', error);
-//     }
-//   }
-  
-// }
