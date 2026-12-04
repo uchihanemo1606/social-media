@@ -11,6 +11,7 @@ import { PostSchema } from 'src/post/schemas/post.schema';
 import { User,UserSchema } from '../user/schemas/user.schemas';
 import { EventModule } from 'src/event/event.module';
 import { EventService } from 'src/event/event.service';
+import { ProducerModule } from 'src/kafka/producer/producer.module';
 
 @Module({
   imports: [
@@ -19,7 +20,8 @@ import { EventService } from 'src/event/event.service';
     CloudinaryModule,
     PostModule,
     UserModule,
-    EventModule
+    EventModule,
+    ProducerModule
     ],
   controllers: [CommentController],
   providers: [CommentService, EventService],

@@ -3,7 +3,8 @@ import {
   Response, UseGuards, HttpStatus, BadRequestException, Param,
   UseInterceptors, UploadedFiles, Delete, Res, Req,
   UnauthorizedException,
-  ForbiddenException
+  ForbiddenException,
+  Logger
 } from '@nestjs/common';
 import { UserService } from './user.service';
 import { RegisterDto } from './dto/register.dto';
@@ -23,7 +24,7 @@ import { OptionalAuthGuard } from './guard/optional.guard';
 import { Types, Model } from 'mongoose';
 import { EventService } from 'src/event/event.service';
 import { APIS } from 'googleapis/build/src/apis';
-import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { InjectModel } from '@nestjs/mongoose';
 
@@ -34,11 +35,14 @@ import { InjectModel } from '@nestjs/mongoose';
 @ApiTags('User')
 @Controller('user')
 export class UserController {
+  private readonly logger = new Logger(UserController.name)
   constructor(
     private userService: UserService,
     private otpService: OtpService,
     private eventService: EventService,
+
     @InjectModel(User.name) private UserModel: Model<User>,
+
   ) { }
 
   @Post('register')
@@ -83,7 +87,7 @@ export class UserController {
     @Res() res,
     @Req() req,
   ) {
-    const { accessToken, refreshToken } = await this.userService.login(loginDto);
+    const { accessToken, refreshToken, UserId } = await this.userService.login(loginDto);
     const expires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
     res.cookie('refreshToken', refreshToken, {
       httpOnly: true,
@@ -92,9 +96,9 @@ export class UserController {
       path: '/user',
       maxAge: 30 * 24 * 60 * 60 * 1000,
     });
-
-
+    this.logger.log(`User ${UserId} logged in successfully`);
     return res.json({ accessToken });
+
   }
 
   @Post('refresh-token')
@@ -201,15 +205,11 @@ export class UserController {
   @Post('reset-password')
 
   async resetPassword(
-    @Body('email') email: string,
-    @Body('otp') otp: string,
     @Body() resetPasswordDto: ResetPasswordDto,
   ) {
     try {
       const message = await this.userService.resetPassword(
-        email,
-        otp,
-        resetPasswordDto,
+        resetPasswordDto
       );
       return { message };
     } catch (error) {
@@ -376,6 +376,25 @@ export class UserController {
     const swageUserId = new Types.ObjectId(currentUser._id.toString())
     return this.userService.findAllMySenderFriendRequest(swageUserId);
   }
+
+  @ApiBearerAuth()
+  @Get('getStatusFriend/:friendId')
+  @UseGuards(AuthGuardD)
+  @ApiOperation({ summary: 'CHECK STATUS FRIEND WITH ANOTHER USER' })
+  @ApiParam({
+    name: 'friendId',
+    description: 'ID of the friend to check status with',
+    required: true,
+    type: String,
+  })
+  async getAllMyReceiverFriendRequest(
+    @CurrentUser() currentUser: User,
+    @Param('friendId') friendId: Types.ObjectId,
+  ) {
+    const userId = new Types.ObjectId(currentUser._id.toString())
+    return this.userService.checkFriendStatus(userId, friendId);
+  }
+
 
   @Delete('removeFriendRequest/:friendRequestId')
   @ApiBearerAuth()
